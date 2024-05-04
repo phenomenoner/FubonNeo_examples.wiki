@@ -1,5 +1,5 @@
 # 前言
-在股市裡頭，動作要快！但更重要的是要準！這次的教學，我們要用富邦新一代 API，搭配 Python 來做一個自動抓單的小工具。當你的股票交易成交後，這個程式就會自動幫你把訂單加進監控名單，幫你看著止盈止損。只要碰到設定的價格，程式馬上替你下單，確保你賺的不跑掉，賠的及時止損。這種操作有點像是常見的「自動停損停利單」，一旦一邊成交了，另一邊就不會再執行。不管你是股市老手還是新手，跟著這教程一起來玩看看，讓你的投資更有智慧，操作更得心應手！<br><br>
+在股市裡頭，動作要快！但更重要的是要準！在這篇文章中，我們示範用富邦新一代 API，搭配 Python 來做一個自動抓單的小工具。當你的股票交易成交後，這個程式就會自動幫你把訂單加進監控名單，幫你看著止盈止損。只要碰到設定的價格，程式馬上替你下單，確保你賺的不跑掉，賠的及時止損。這種操作有點像是常見的「自動停損停利單」，一旦一邊成交了，另一邊就不會再執行。不管你是股市老手還是新手，跟著這教程一起來玩看看，讓你的投資更有智慧，操作更得心應手！<br><br>
 
 > **Disclaimer: 本文僅供教學與參考之用，實務交易應自行評估並承擔相關風險**
 
@@ -39,24 +39,25 @@ login() 是我們自定義的登入函數，於稍後說明。[login 函數解�
 
 若尚未觸發則為 `False`, 程式須繼續監控; 否則程式不再監控。<br>
 
-關於成交物件，可參考富邦新一代 API 說明網站: https://www.fbs.com.tw/TradeAPI/docs/trading/library/python/EnumMatrix#filleddata
-<br>
+關於成交物件，可參考富邦新一代 API 說明網站: https://www.fbs.com.tw/TradeAPI/docs/trading/library/python/EnumMatrix#filleddata <br>
 
 ## 主循環
 程式的主要邏輯在一個持續運行的 while 循環中。這個循環會確保只在盤中時間運行，預設為9AM到1:25PM。
 ```python
 while datetime.time(9, 0, 0, 0) <= datetime.datetime.now().time() < datetime.time(13, 25, 0, 0):
 ```
-<br>
 
 ## 監控和處理成交訂單
-在每次循環中，程式首先檢查是否仍然連接到交易系統。如果連接中斷，程式將嘗試重新登入。
+在每次循環中，程式首先檢查是否仍然連接到交易系統。如果連接中斷，程式將嘗試重新登入。<br>
+
 ```python
 if not is_connected:
     print("重新連線")
     login()
 ```
-然後，程式會查詢當天的成交訂單記錄。如果查詢失敗，程式會檢查是否因為連線問題而失敗，並根據情況作出反應。
+
+然後，程式會查詢當天的成交訂單記錄。如果查詢失敗，程式會檢查是否因為連線問題而失敗，並根據情況作出反應。<br>
+
 ```python
 response = sdk.stock.filled_history(target_account, datetime.datetime.now().strftime("%Y%m%d"))
 if not response.is_success:
@@ -64,7 +65,9 @@ if not response.is_success:
         is_connected = False
         continue
 ```
-對於每個新的成交訂單，程式會檢查該訂單是否符合條件（例如，是否是買單且未被加入監控名單）。符合條件的訂單會被添加到監控名單中。
+
+對於每個新的成交訂單，程式會檢查該訂單是否符合條件（例如，是否是買單且未被加入監控名單）。符合條件的訂單會被添加到監控名單中。<br>
+
 ```python
 for order in response.data:
     if float(order.filled_qty) >= 1000 and order.order_type == OrderType.Stock and order.buy_sell == BSAction.Buy and order.filled_no not in order_tracker:
@@ -72,11 +75,11 @@ for order in response.data:
             order_tracker[order.filled_no] = [order, False]
             is_update = True
 ```
+
 我們分別來解說 if 條件中 3 個檢查的項目：
 1. `float(order.filled_qty) >= 1000`: 成交股數 > 1000 股，也就是這是整股的成交單
 2. `order.order_type == OrderType.Stock`: OrderType.Stock 表示為現股交易
 3. `order.buy_sell == BSAction.Buy`: BSAction.Buy 表示為買單，因為這裡我們只考慮現股買進部位的停利停損，因此可定義買單成交為新部位
-<br>
 
 ## 多線程監控和下單
 程式使用多線程來監控市場價格並在條件符合時自動下單。每個線程 (thread) 對應一個需要監控的訂單。
@@ -155,7 +158,8 @@ except Exception as e:
 
 # trader 函數
 這個 trader 函數是自動交易系統的重要部分。它負責檢查股票價格，並在條件符合時下達停利或停損訂單。這個函數的設計是為了模仿 OCO（One Cancels the Other）訂單。以下將逐步解析這個函數的主要部分。<br>
-## 函數定義和全域變數
+
+## 全域變數
 如同 login 函數，這邊定義了使用的全域變數，這些變數在不同函數間共享和管理重要的狀態信息：<br>
 ```python
 global sdk, target_account, restStock, ID, PWDTrade, PWDCert, order_tracker, threading_lock, is_connected, is_update
@@ -163,6 +167,7 @@ global sdk, target_account, restStock, ID, PWDTrade, PWDCert, order_tracker, thr
 
 ## 檢查股票價格
 接著，函數使用富邦新一代API所提供的行情功能，嘗試取得該股票的最新價格資訊，並根據成交價計算停利和停損的價格。<br>
+
 在這個範例中，我們統一使用進場價的上下 3% 做為停損停利，實務應用上也可以用帶入參數的方式指定。<br>
 ```python
 try:
@@ -180,6 +185,7 @@ try:
 ```
 <br>
 這邊我們用 `stop_gain_price` 與 `stop_loss_price` 代表停損停利價格，因為統一使用 3%，所以有可能會超過當日漲跌停價，所以我們另外抓取漲跌停價做相應處理。<br>
+
 例如 `min(limit_up_price, round(filled_price * 1.03))` 則表示如果我們計算的 3% 上漲價格超過當日漲停價，則使用漲停價做為停利價格。<br>
 
 ## 錯誤處理
@@ -226,6 +232,7 @@ if response.is_success and ((response.data.status == 10) or (response.data.statu
 ```
 <br>
 如果下單失敗，程式會檢查是否因為連線問題，並根據情況作出相應處理：<br>
+
 ```python
 elif (response.message is not None) and \
         (("connection" in response.message) or ("login" in response.message)):
@@ -241,6 +248,7 @@ else:
 ```
 <br>
 這個部分的程式碼確保了程式能夠處理各種不同的下單情況，並在需要時進行重連和錯誤報告。<br>
+
 結合這些元素，trader 函數負責自動交易系統中最核心的功能，確保在適當的時候下達合適的訂單，達到模擬 OCO 訂單的效果。<br>
 
 # 結語
