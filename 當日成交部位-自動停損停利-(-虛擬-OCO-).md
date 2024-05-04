@@ -154,4 +154,100 @@ except Exception as e:
 <br>
 
 # trader 函數
-To be completed ...
+這個 trader 函數是自動交易系統的重要部分。它負責檢查股票價格，並在條件符合時下達停利或停損訂單。這個函數的設計是為了模仿 OCO（One Cancels the Other）訂單。以下將逐步解析這個函數的主要部分。<br>
+## 函數定義和全域變數
+如同 login 函數，這邊定義了使用的全域變數，這些變數在不同函數間共享和管理重要的狀態信息：<br>
+```python
+global sdk, target_account, restStock, ID, PWDTrade, PWDCert, order_tracker, threading_lock, is_connected, is_update
+```
+
+## 檢查股票價格
+接著，函數使用富邦新一代API所提供的行情功能，嘗試取得該股票的最新價格資訊，並根據成交價計算停利和停損的價格。<br>
+在這個範例中，我們統一使用進場價的上下 3% 做為停損停利，實務應用上也可以用帶入參數的方式指定。<br>
+```python
+try:
+    ticker = restStock.intraday.ticker(symbol=filled_details.stock_no)
+    quote = restStock.intraday.quote(symbol=filled_details.stock_no)
+
+    filled_price = float(filled_details.filled_price)
+    filled_qty = int(filled_details.filled_qty)
+    last_price = float(quote["lastPrice"])
+    limit_up_price = float(ticker["limitUpPrice"])
+    limit_down_price = float(ticker["limitDownPrice"])
+
+    stop_gain_price = min(limit_up_price, round(filled_price * 1.03))
+    stop_loss_price = max(limit_down_price, round(filled_price * 0.97))
+```
+<br>
+這邊我們用 `stop_gain_price` 與 `stop_loss_price` 代表停損停利價格，因為統一使用 3%，所以有可能會超過當日漲跌停價，所以我們另外抓取漲跌停價做相應處理。<br>
+例如 `min(limit_up_price, round(filled_price * 1.03))` 則表示如果我們計算的 3% 上漲價格超過當日漲停價，則使用漲停價做為停利價格。<br>
+
+## 錯誤處理
+如果在檢查股票價格的過程中發生任何異常（例如數據格式錯誤），程式將捕獲這些異常並嘗試重新取得價格資訊：<br>
+```python
+except (ValueError, TypeError) as e:
+    print(f"trader error: {e}")
+
+    if retry_count > 3:
+        print(f"Retrieve stock information failed, stock {filled_details.stock_no}, " +
+              f"filled_no {filled_details.filled_no}, too many retries, abort")
+        return
+    else:
+        return trader(filled_no, filled_details, retry_count=retry_count + 1)
+```
+<br>
+這個錯誤處理機制確保了在多次重試失敗後，程式能夠適當終止嘗試，避免陷入無限重試的情況。<br>
+
+## 判斷和發送委託單
+接下來，程式判斷當前價格是否觸及了停利或停損的條件，如果是，則下達市價單以賣出股票：<br>
+```python
+if (last_price >= stop_gain_price) or (last_price <= stop_loss_price):
+    new_order = Order(
+        buy_sell=BSAction.Sell,
+        symbol=filled_details.stock_no,
+        price=None,
+        quantity=filled_qty,
+        market_type=MarketType.Common,
+        price_type=PriceType.Market,  # 市價單
+        time_in_force=TimeInForce.ROD,
+        order_type=OrderType.Stock,
+    )
+    response = sdk.stock.place_order(target_account, new_order)
+```
+<br>
+
+## 更新訂單監控列表
+成功下單後，程式更新監控列表，並標記該筆資料為已更新：<br>
+```python
+if response.is_success and ((response.data.status == 10) or (response.data.status == 50)):
+    with threading_lock:
+        order_tracker[filled_no] = [order_tracker[filled_no][0], True]
+        is_update = True
+```
+<br>
+如果下單失敗，程式會檢查是否因為連線問題，並根據情況作出相應處理：<br>
+```python
+elif (response.message is not None) and \
+        (("connection" in response.message) or ("login" in response.message)):
+    with threading_lock:
+        is_connected = False
+    return
+else:
+    print(f"{filled_details.stock_no} 下單失敗, information:")
+    if not response.is_success:
+        print(response.message)
+    else:
+        print(response.data)
+```
+<br>
+這個部分的程式碼確保了程式能夠處理各種不同的下單情況，並在需要時進行重連和錯誤報告。<br>
+結合這些元素，trader 函數負責自動交易系統中最核心的功能，確保在適當的時候下達合適的訂單，達到模擬 OCO 訂單的效果。<br>
+
+# 結語
+在這篇教學中，我們學習了如何運用 Python 和富邦新一代 API 來實現自動交易的策略。透過這個範例，我們掌握了如何監控已成交的訂單，並在達到設定的停利或停損價位時，自動下達相應的市價單來關閉部位。這個流程有效模仿了常見的 OCO 訂單，確保了交易者能夠保護利潤並控制損失。
+
+透過這個教學，不論你是交易老手還是初學者，都能夠體驗到自動化交易的便利與高效。希望這個教程能激發你對自動交易的興趣，並幫助你在未來的交易中獲得更好的成果。
+
+如果你想要進一步優化這個程式，還可以加入更多的風險控制措施、優化監控條件，或者擴展到更多的交易策略。總而言之，自動交易的世界充滿了無限的可能性，期待你能在這條路上持續探索，開創自己的交易策略！
+
+祝大家交易順利，投資獲利！
